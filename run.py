@@ -1,3 +1,4 @@
+import io
 import os
 from connector.models import Product
 from connector.client import MultiPlatformHub
@@ -14,8 +15,16 @@ from connector.adapters.own_store import OwnStoreAdapter
 try:
     from dotenv import load_dotenv
     load_dotenv()
+    raw_env_file = os.getenv("ENV_FILE", "")
+    if raw_env_file:
+        load_dotenv(stream=io.StringIO(raw_env_file), override=True)
 except ImportError:
-    pass
+    raw_env_file = os.getenv("ENV_FILE", "")
+    for line in raw_env_file.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ[k.strip()] = v.strip()
 
 
 def _get_env(name: str, default: str = "") -> str:
