@@ -1,3 +1,4 @@
+import os
 from connector.models import Product
 from connector.client import MultiPlatformHub
 from connector.curator import ProfitCurator
@@ -10,51 +11,104 @@ from connector.adapters.aliexpress import AliExpressAdapter
 from connector.adapters.shein import SheinAdapter
 from connector.adapters.own_store import OwnStoreAdapter
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+
+def _get_env(name: str, default: str = "") -> str:
+    value = os.getenv(name, default)
+    return value.strip() if isinstance(value, str) else default
+
 
 def run_automation():
     # 1. Inicializa o Hub que conecta todas as plataformas
     hub = MultiPlatformHub()
 
-    # 2. Conecta suas contas de afiliado (substitua pelos seus códigos reais)
-    hub.add_platform(MercadoLivreAdapter(affiliate_tag="SEU_ID_ML"))
-    hub.add_platform(ShopeeAdapter(affiliate_id="SEU_ID_SHOPEE"))
-    hub.add_platform(AmazonAdapter(associate_tag="SEU_ID_AMAZON"))
-    hub.add_platform(MagaluAdapter(store_slug="SUA_LOJA_MAGALU"))
-    hub.add_platform(AliExpressAdapter(tracking_id="SEU_ID_ALIEXPRESS"))
-    hub.add_platform(SheinAdapter(affiliate_code="SEU_ID_SHEIN"))
+    # 2. Lê as credenciais via variáveis de ambiente (nunca hardcoded no código)
+    ml_tag = _get_env("ML_MATT_TOOL")
+    shopee_id = _get_env("SHOPEE_AFFILIATE_ID") or _get_env("SHOPEE_STOREFRONT_USER")
+    amazon_tag = _get_env("AMAZON_TRACKING_ID")
+    magalu_slug = _get_env("MAGALU_STORE_SLUG")
+    aliexpress_id = _get_env("ALIEXPRESS_TRACKING_ID")
+    shein_code = _get_env("SHEIN_AFFILIATE_ID") or _get_env("SHEIN_AFFILIATE_USER")
 
-    # 3. Adiciona seus produtos próprios no mesmo catálogo
+    # 3. Conecta apenas as plataformas configuradas no ambiente
+    if ml_tag:
+        hub.add_platform(MercadoLivreAdapter(affiliate_tag=ml_tag))
+    else:
+        print("[AVISO] ML_MATT_TOOL não configurado; pulando Mercado Livre.")
+
+    if shopee_id:
+        hub.add_platform(ShopeeAdapter(affiliate_id=shopee_id))
+    else:
+        print("[AVISO] SHOPEE_AFFILIATE_ID / SHOPEE_STOREFRONT_USER não configurado; pulando Shopee.")
+
+    if amazon_tag:
+        hub.add_platform(AmazonAdapter(associate_tag=amazon_tag))
+    else:
+        print("[AVISO] AMAZON_TRACKING_ID não configurado; pulando Amazon.")
+
+    if magalu_slug:
+        hub.add_platform(MagaluAdapter(store_slug=magalu_slug))
+    else:
+        print("[AVISO] MAGALU_STORE_SLUG não configurado; pulando Magalu.")
+
+    if aliexpress_id:
+        hub.add_platform(AliExpressAdapter(tracking_id=aliexpress_id))
+    else:
+        print("[AVISO] ALIEXPRESS_TRACKING_ID não configurado; pulando AliExpress.")
+
+    if shein_code:
+        hub.add_platform(SheinAdapter(affiliate_code=shein_code))
+    else:
+        print("[AVISO] SHEIN_AFFILIATE_ID não configurado; pulando SHEIN.")
+
+    # 4. Adiciona seus produtos próprios no mesmo catálogo
+    own_store_url = _get_env("OWN_STORE_URL", "https://jctrade.com.br")
     meus_produtos = [
         Product(
             sku="PROPRIO-001",
             name="Kit Skincare Exclusivo",
             price=129.90,
             stock=15,
-            product_url="https://seusite.com.br"
+            product_url=own_store_url,
         )
     ]
     hub.add_platform(OwnStoreAdapter(custom_products=meus_produtos))
 
-    # 4. Busca os mais vendidos e converte todos os links para afiliado
-    todos_produtos = hub.collect_all(category="MLB1246")
+    # 5. Busca os mais vendidos e converte todos os links para afiliado
+    category = _get_env("SEARCH_CATEGORY", "MLB1246")
+    todos_produtos = hub.collect_all(category=category)
 
-    # 5. Filtra apenas os campeões (nota >= 4.7, +100 vendas, comissão >= 8%)
+    # 6. Filtra apenas os campeões (nota >= 4.7, +100 vendas, comissão >= 8%)
     curador = ProfitCurator(min_rating=4.7, min_sales=100, min_commission=8.0, min_price=35.0)
     campeoes = curador.filter_winners(todos_produtos)
 
-    # 6. Prepara a divulgação automática para Facebook e Instagram
-    redes_sociais = MetaSocialPublisher(
-        access_token="SEU_TOKEN_META",
-        fb_page_id="ID_DA_SUA_PAGINA_FB",
-        ig_user_id="ID_DO_SEU_INSTAGRAM"
-    )
+    # 7. Configura divulgação automática para Facebook e Instagram (se tokens existirem)
+    meta_token = _get_env("META_ACCESS_TOKEN")
+    fb_page_id = _get_env("FB_PAGE_ID")
+    ig_user_id = _get_env("IG_USER_ID")
+    publish_social = _get_env("PUBLISH_SOCIAL", "false").lower() in ("1", "true", "yes", "sim")
+
+    redes_sociais = None
+    if meta_token and (fb_page_id or ig_user_id):
+        redes_sociais = MetaSocialPublisher(
+            access_token=meta_token,
+            fb_page_id=fb_page_id,
+            ig_user_id=ig_user_id,
+        )
 
     print(f"Total coletado: {len(todos_produtos)} | Aprovados: {len(campeoes)}")
     for item in campeoes:
         print(f"[{item.source.upper()}] {item.name} - R$ {item.price:.2f} -> {item.affiliate_url}")
-        # Quando colocar seus tokens reais acima, ele posta automaticamente:
-        redes_sociais.post_to_facebook(item)
-        redes_sociais.post_to_instagram(item)
+        if redes_sociais and publish_social:
+            if fb_page_id:
+                redes_sociais.post_to_facebook(item)
+            if ig_user_id:
+                redes_sociais.post_to_instagram(item)
 
 
 if __name__ == "__main__":
